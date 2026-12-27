@@ -46,20 +46,11 @@ function trackBlackVitor(event) {
   } catch { /* Medição nunca impede a pessoa de entrar no grupo. */ }
 }
 
-function veioDeTrafegoPago() {
-  const params = new URLSearchParams(window.location.search);
-  return (
-    params.has('fbclid') ||
-    params.get('utm_source') === 'facebook' ||
-    params.get('utm_source') === 'instagram'
-  );
-}
-
-function dispararLeadSeElegivel() {
-  if (veioDeTrafegoPago() && typeof fbq !== 'undefined') {
-    fbq('track', 'Lead');
-  }
-}
+// Sem evento Lead aqui (decisão do dono, 27/12/2026): estas páginas são de
+// embaixador, tráfego orgânico. O Instagram acrescenta "fbclid" a todo link
+// da bio, do direct e dos stories, então a regra antiga marcava como Lead do
+// tráfego pago quem nunca viu anúncio e ensinava o Meta com público errado.
+function dispararLeadSeElegivel() {}
 
 function buildTrackedUrl(baseUrl) {
   const urlParams = new URLSearchParams(window.location.search);
