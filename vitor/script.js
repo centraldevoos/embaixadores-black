@@ -2,13 +2,6 @@ const FREE_GROUP_CONFIG = {
   trackingParams: ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'tintim_fbid', 'fbclid']
 };
 
-// Somente métricas da página Black Vitor. Não muda o destino, a mensagem ou o fluxo do ManyChat.
-const BLACK_VITOR_EVENTS_URL = 'https://vip.centraldevoos.com/api/black-vitor/event';
-function blackVitorSource() {
-  const medium = new URLSearchParams(window.location.search).get('utm_medium');
-  return medium === 'reels' || medium === 'facebook' ? medium : 'other';
-}
-
 function blackVitorNewId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   if (!crypto.getRandomValues) return null;
@@ -19,37 +12,66 @@ function blackVitorNewId() {
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 
-function blackVitorSession() {
-  try {
-    const key = 'cdv_black_vitor_session';
-    let id = sessionStorage.getItem(key);
-    if (!id) {
-      id = blackVitorNewId();
-      if (!id) return null;
-      sessionStorage.setItem(key, id);
-    }
-    return id;
-  } catch {
-    if (!window.__blackVitorSession) window.__blackVitorSession = blackVitorNewId();
-    return window.__blackVitorSession || null;
-  }
+// O clique pode sair antes da confirmação da página. O servidor grava o par uma única vez.
+const PROFILE='vitor';
+const ENDPOINT='https://vip.centraldevoos.com/api/black-vitor/event';
+function measure(){
+ const key='cdv_black_'+PROFILE+'_session';
+ const medium=new URLSearchParams(window.location.search).get('utm_medium');
+ const source=['reels','facebook'].includes(medium)?medium:'other';
+ const pending=key+'_'+source+'_pending';
+ const valid=s=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
+ let sessionId;
+ try{sessionId=sessionStorage.getItem(key)}catch{}
+ if(!valid(sessionId)){
+  sessionId=blackVitorNewId();
+  if(!valid(sessionId))return ()=>{};
+  try{sessionStorage.setItem(key,sessionId)}catch{}
+ }
+ const waiting=new Set();
+ try{
+  const saved=JSON.parse(sessionStorage.getItem(pending)||'null');
+  if(saved?.sessionId===sessionId && Date.now()-saved.at<900000 && saved.click)waiting.add('group_click');
+ }catch{}
+ function persist(){
+  try{
+   if(!waiting.size)sessionStorage.removeItem(pending);
+   else sessionStorage.setItem(pending,JSON.stringify({sessionId,at:Date.now(),click:waiting.has('group_click')}));
+  }catch{}
+ }
+ function payload(event){return JSON.stringify({sessionId,profile:PROFILE,source,event,viewObserved:true})}
+ function beacon(event){
+  try{navigator.sendBeacon?.(ENDPOINT,payload(event))}catch{}
+ }
+ async function send(event,retry=0){
+  if(!waiting.has(event))return;
+  try{
+   const result=await fetch(ENDPOINT,{method:'POST',mode:'cors',credentials:'omit',keepalive:true,
+    headers:{'Content-Type':'text/plain'},body:payload(event)});
+   if(result.status===204){
+    waiting.delete(event);
+    if(event==='group_click')waiting.delete('page_view');
+    persist();return;
+   }
+   if(result.status>=400&&result.status<500&&result.status!==429)return;
+  }catch{}
+  if(retry<2)setTimeout(()=>send(event,retry+1),[1000,4000][retry]);
+  else beacon(event);
+ }
+ function track(event){waiting.add(event);persist();void send(event)}
+ window.addEventListener('pagehide',()=>{for(const event of waiting)beacon(event)});
+ window.addEventListener('online',()=>{for(const event of waiting)void send(event)});
+ if(waiting.has('group_click'))void send('group_click');
+ track('page_view');
+ return ()=>track('group_click');
 }
+let recordClick=()=>{};
+try{recordClick=measure()}catch{}
 
-function trackBlackVitor(event) {
-  const sessionId = blackVitorSession();
-  if (!sessionId) return;
-  const payload = JSON.stringify({ sessionId, source: blackVitorSource(), event });
-  try {
-    if (navigator.sendBeacon && navigator.sendBeacon(BLACK_VITOR_EVENTS_URL, payload)) return;
-    fetch(BLACK_VITOR_EVENTS_URL, { method: 'POST', mode: 'no-cors', keepalive: true,
-      headers: { 'Content-Type': 'text/plain' }, body: payload }).catch(() => {});
-  } catch { /* Medição nunca impede a pessoa de entrar no grupo. */ }
-}
-
-// Sem evento Lead aqui (decisão do dono, 27/12/2026): estas páginas são de
-// embaixador, tráfego orgânico. O Instagram acrescenta "fbclid" a todo link
-// da bio, do direct e dos stories, então a regra antiga marcava como Lead do
-// tráfego pago quem nunca viu anúncio e ensinava o Meta com público errado.
+// Sem evento Lead aqui (decisÃ£o do dono, 27/12/2026): estas pÃ¡ginas sÃ£o de
+// embaixador, trÃ¡fego orgÃ¢nico. O Instagram acrescenta "fbclid" a todo link
+// da bio, do direct e dos stories, entÃ£o a regra antiga marcava como Lead do
+// trÃ¡fego pago quem nunca viu anÃºncio e ensinava o Meta com pÃºblico errado.
 function dispararLeadSeElegivel() {}
 
 function buildTrackedUrl(baseUrl) {
@@ -73,10 +95,9 @@ function setupFreeGroupCtas() {
 
     button.addEventListener('click', () => {
       dispararLeadSeElegivel();
-      trackBlackVitor('group_click');
+      recordClick();
     });
   });
 }
 
 setupFreeGroupCtas();
-trackBlackVitor('page_view');
